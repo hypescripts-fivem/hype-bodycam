@@ -18,6 +18,7 @@ local menuOpen = false
 local viewing = nil ---@type table? Stream being watched, a copy of the stream list entry
 local cam = nil ---@type number? Scripted camera handle
 local switching = false
+local external = false ---@type boolean Opened through exports.View (e.g. an MDT): leaving the stream closes the viewer instead of showing the list
 local signalLost = false
 local ended = false
 local terminalCoords = nil ---@type vector3? Terminal the viewer was opened from
@@ -359,11 +360,23 @@ function CloseBodycams()
     SetNuiFocus(false, false)
     SendNUIMessage({ action = "nui/hide" })
     Debug("success", "viewer closed")
+
+    if external then
+        external = false
+        -- Lets the resource that opened the stream (e.g. an MDT) take over again
+        TriggerEvent("hype-bodycam:client:viewerClosed")
+    end
 end
 
 ---Leaves the current stream and returns to the stream list.
 ---@return nil
 local function backToMenu()
+    -- Opened directly through exports.View: there is no list to return to
+    if external then
+        Debug("info", "leaving an externally opened stream, closing the viewer")
+        return CloseBodycams()
+    end
+
     Debug("info", "returning to the stream list")
     exitCamera()
     menuOpen = true
@@ -782,4 +795,49 @@ end)
 exports("GetViewingStream", function()
     Debug("info", "export GetViewingStream: %s", viewing and viewing.id or "none")
     return viewing and viewing.id or nil
+end)
+
+---Opens one stream directly, without the stream list (e.g. from an MDT tablet).
+---Uses the same server-side access checks as the list. Leaving the stream closes the
+---viewer and fires the local event "hype-bodycam:client:viewerClosed".
+---Blocks until the feed is shown, so call it from a thread or a NUI callback.
+---@param id string Stream id ("b<source>" bodycam, "d<netId>" dashcam)
+---@return boolean success
+---@return string? error One of "offline", "busy", "cancelled", "self", "no_access"
+exports("View", function(id)
+    Debug("info", "export View(%s) called", tostring(id))
+    if type(id) ~= "string" then return false, "offline" end
+    if viewing and viewing.id == id then return true end
+    if switching or IsPauseMenuActive() then return false, "busy" end
+
+    if not menuOpen and not viewing then
+        local list = lib.callback.await("hype-bodycam:server:access", false)
+        if not list then
+            Debug("error", "export View denied: the server refused view access")
+            return false, "no_access"
+        end
+
+        streams = list
+        terminalCoords = nil
+        external = true
+        -- connect() needs the viewer to count as open; the list is never shown
+        menuOpen = true
+        SendNUIMessage({
+            action = "nui/open",
+            payload = { locales = GetBrandedLocales(), ui = Config.UI, debug = Config.Debug, streams = streamList() },
+        })
+
+        -- "nui/open" shows the list; switch to the connecting screen in the same frame
+        -- so the list never paints while the server answers the view request
+        local stream, index, total = findStream(id)
+        if stream then
+            SendNUIMessage({ action = "nui/connecting", payload = streamPayload(stream, index, total) })
+        end
+    end
+
+    local ok, err = connect(id)
+    if not ok and not viewing then CloseBodycams() end
+
+    Debug("info", "export View(%s): success=%s, error=%s", id, ok, err or "-")
+    return ok, err
 end)

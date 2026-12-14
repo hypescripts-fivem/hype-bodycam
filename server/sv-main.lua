@@ -32,6 +32,8 @@ local streams = {}
 local viewers = {}
 ---@type table<number, true> Players with the stream list open, they receive every list update
 local subscribers = {}
+---@type table<number, true> Players allowed to view away from a terminal (e.g. from an MDT), see SetRemoteViewer
+local remoteViewers = {}
 local lastToggle, lastSignal, lastBeep = {}, {}, {}
 
 local excludedModels = {}
@@ -165,6 +167,7 @@ end
 ---@return boolean nearby
 local function atTerminal(source)
     if Config.Command then return true end
+    if remoteViewers[source] then return true end
 
     local ped = GetPlayerPed(source)
     if ped == 0 then return false end
@@ -741,6 +744,7 @@ AddEventHandler("playerDropped", function()
     close(src)
     stopBodycam(src, "dropped")
     lastToggle[src], lastSignal[src] = nil, nil
+    remoteViewers[src] = nil
 end)
 
 ---Clears culling radii when the resource stops.
@@ -909,4 +913,26 @@ exports("GetViewers", function(id)
 
     Debug("info", "export GetViewers(%s): %s viewers", id or "all", #list)
     return list
+end)
+
+---Lets a player view streams away from a terminal, for resources that provide their own
+---viewing point such as an MDT tablet. Group and duty checks (Config.ViewAccess) still apply;
+---only the terminal requirement is skipped. Cleared automatically when the player drops.
+---@param source number Player server id
+---@param enabled boolean
+---@return boolean success False when the player does not exist
+exports("SetRemoteViewer", function(source, enabled)
+    source = tonumber(source)
+    if not source or not GetPlayerName(source) then return false end
+
+    remoteViewers[source] = enabled and true or nil
+    Debug("info", "export SetRemoteViewer(%s, %s)", source, enabled and "true" or "false")
+    return true
+end)
+
+---Reports whether a player may view streams away from a terminal.
+---@param source number Player server id
+---@return boolean remote
+exports("IsRemoteViewer", function(source)
+    return remoteViewers[tonumber(source) or -1] == true
 end)
