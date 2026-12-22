@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://dunb17ur4ymx4.cloudfront.net/packages/images/dfbfa01ff15fa801547c8c43dcab95d7dc0c00db.png" alt="hype-bodycam" width="100%">
+<img src="tebex/thumbnail-1920x1080.png" alt="hype-bodycam" width="100%">
 
 # hype-bodycam
 
